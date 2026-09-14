@@ -1,33 +1,14 @@
-# Kiosk runtime files
 .kiosk_quit
-
-# User config — contains API keys, never commit this
-~/.immich_kiosk.ini
 .immich_kiosk.ini
-
-# Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
-.Python
 .venv/
 venv/
 env/
-*.egg-info/
-dist/
-build/
-
-# OS
 .DS_Store
 Thumbs.db
-desktop.ini
-
-# IDE
 .vscode/
 .idea/
 *.swp
-*.swo
-
-# Logs
 *.log

@@ -1,38 +1,36 @@
 #!/bin/bash
-# ── Immich Kiosk launcher ──────────────────────────────────────────────────
-# Designed for Raspberry Pi OS (Bookworm/Bullseye) with LXDE or Wayfire.
-# Launches in true kiosk mode: no taskbar, no cursor, no window decorations.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SENTINEL="$SCRIPT_DIR/.kiosk_quit"
+cd "$SCRIPT_DIR"
 
-cd "$(dirname "$0")"
+rm -f "$SENTINEL"
 
-# ── Disable screen blanking & power saving ─────────────────────────────────
-xset s off
-xset -dpms
-xset s noblank
+xset s off 2>/dev/null || true
+xset -dpms 2>/dev/null || true
+xset s noblank 2>/dev/null || true
 
-# ── Hide mouse cursor after 0.1s of inactivity ────────────────────────────
-unclutter -idle 0.1 -root &
+unclutter -idle 0.1 -root 2>/dev/null &
 
-# ── Kill taskbar / panel so nothing shows over the kiosk ──────────────────
-# LXDE panel
-pkill -x lxpanel 2>/dev/null || true
-# XFCE panel
+pkill -x lxpanel     2>/dev/null || true
 pkill -x xfce4-panel 2>/dev/null || true
-# Waybar (used on some Pi builds)
-pkill -x waybar 2>/dev/null || true
-# Tint2
-pkill -x tint2 2>/dev/null || true
+pkill -x waybar      2>/dev/null || true
+pkill -x tint2       2>/dev/null || true
+pkill -x picom       2>/dev/null || true
+pkill -x xcompmgr    2>/dev/null || true
 
-# ── Disable compositor shadows/effects that might show through ─────────────
-if command -v xcompmgr &>/dev/null; then
-    pkill -x xcompmgr 2>/dev/null || true
-fi
-if command -v picom &>/dev/null; then
-    pkill -x picom 2>/dev/null || true
-fi
+sleep 2
 
-# ── Wait a moment for WM to settle ────────────────────────────────────────
-sleep 0.5
+export DISPLAY=:0
+export WAYLAND_DISPLAY=wayland-0
+export XDG_RUNTIME_DIR=/run/user/1000
 
-# ── Launch kiosk ──────────────────────────────────────────────────────────
-exec python3 immich_kiosk.py
+while true; do
+    python3 "$SCRIPT_DIR/immich_kiosk.py"
+    if [ -f "$SENTINEL" ]; then
+        echo "Kiosk quit by user."
+        rm -f "$SENTINEL"
+        break
+    fi
+    echo "Kiosk exited unexpectedly, restarting in 5s..."
+    sleep 5
+done

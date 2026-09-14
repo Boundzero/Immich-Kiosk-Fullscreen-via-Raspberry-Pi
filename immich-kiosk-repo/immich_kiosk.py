@@ -285,14 +285,26 @@ class SetupScreen(tk.Frame):
         content = tk.Frame(self, bg=BG)
         content.pack(expand=True, fill="both", padx=60, pady=0)
 
+        # ── Top-right quit button — always visible, no connection needed ──
+        top_bar = tk.Frame(content, bg=BG)
+        top_bar.pack(fill="x", pady=(16, 0))
+        tk.Button(
+            top_bar, text="⏻  Quit to Desktop",
+            font=FONT_SMALL, fg=DANGER, bg=BG,
+            activebackground=CARD, activeforeground=DANGER,
+            relief="flat", cursor="hand2", padx=12, pady=6,
+            bd=0, highlightthickness=0,
+            command=self._quit_to_desktop,
+        ).pack(side="right")
+
         # Hero header
-        tk.Frame(content, bg=BG, height=60).pack()
+        tk.Frame(content, bg=BG, height=20).pack()
         tk.Label(content, text="✦ IMMICH", font=FONT_HERO,
                  fg=ACCENT2, bg=BG).pack(anchor="w")
         tk.Label(content, text="KIOSK", font=("Georgia", 42),
                  fg=TEXT, bg=BG).pack(anchor="w")
         tk.Label(content, text="Raspberry Pi Photo Slideshow",
-                 font=FONT_LABEL, fg=SUBTEXT, bg=BG).pack(anchor="w", pady=(4, 40))
+                 font=FONT_LABEL, fg=SUBTEXT, bg=BG).pack(anchor="w", pady=(4, 32))
 
         self._field(content, "Server URL", "url_var",
                     self.cfg["url"] or "http://your-immich-server:2283",
@@ -303,25 +315,72 @@ class SetupScreen(tk.Frame):
 
         tk.Frame(content, bg=BG, height=32).pack()
 
-        # Connect button
+        # Connect button row
+        btn_row = tk.Frame(content, bg=BG)
+        btn_row.pack(anchor="w")
+
         self.btn = tk.Button(
-            content, text="CONNECT  →",
+            btn_row, text="CONNECT  →",
             font=FONT_BTN, fg=WHITE, bg=ACCENT,
             activebackground=ACCENT2, activeforeground=WHITE,
             relief="flat", cursor="hand2", padx=32, pady=14,
             command=self._connect,
         )
-        self.btn.pack(anchor="w")
+        self.btn.pack(side="left")
 
         self.status_lbl = tk.Label(content, text="", font=FONT_SMALL,
                                    fg=SUBTEXT, bg=BG)
         self.status_lbl.pack(anchor="w", pady=(12, 0))
 
-        # Footer hint
+        # Footer — keyboard hints + network status
         tk.Frame(content, bg=BG).pack(expand=True)
-        tk.Label(content,
-                 text="Press  Esc  at any time to return to this screen",
-                 font=FONT_SMALL, fg=SUBTEXT, bg=BG).pack(pady=20)
+        footer = tk.Frame(content, bg=BG)
+        footer.pack(fill="x", pady=20)
+
+        tk.Label(footer,
+                 text="Ctrl+Q  quit  ·  Esc  return to this screen",
+                 font=FONT_SMALL, fg=SUBTEXT, bg=BG, anchor="w").pack(side="left")
+
+        # Live network indicator
+        self.net_lbl = tk.Label(footer, text="", font=FONT_SMALL, bg=BG)
+        self.net_lbl.pack(side="right")
+        self._poll_network()
+
+    def _poll_network(self):
+        """Check network connectivity every 5 s and show status in footer."""
+        import socket
+        def _check():
+            try:
+                socket.setdefaulttimeout(2)
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("8.8.8.8", 53))
+                return True
+            except Exception:
+                return False
+
+        def _run():
+            online = _check()
+            try:
+                self.after(0, lambda: self.net_lbl.config(
+                    text="🟢  Network OK" if online else "🔴  No network",
+                    fg=SUCCESS if online else DANGER,
+                ))
+                self.after(5000, self._poll_network)
+            except Exception:
+                pass  # widget destroyed — stop polling
+
+        threading.Thread(target=_run, daemon=True, name="net-check").start()
+
+    def _quit_to_desktop(self):
+        """Write sentinel and destroy — returns user to desktop."""
+        try:
+            import os
+            sentinel = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), ".kiosk_quit")
+            with open(sentinel, "w") as f:
+                f.write("quit")
+        except Exception:
+            pass
+        self.master.destroy()
 
     def _field(self, parent, label, attr, default, icon, show=None):
         row = tk.Frame(parent, bg=BG)
@@ -1118,43 +1177,42 @@ class ImmichKioskApp:
         self.root.title("Immich Kiosk")
         self.root.configure(bg=BG)
 
-        # Remove ALL window chrome — no titlebar, no taskbar button, no decorations
-        self.root.overrideredirect(True)
-
-        # Cover the entire screen at position 0,0
+        # Fullscreen — use -fullscreen attribute which works on both X11 and XWayland
+        # overrideredirect(True) is intentionally avoided — it crashes silently on Wayland
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{sw}x{sh}+0+0")
         self.root.resizable(False, False)
-
-        # Stay on top of taskbar/panel
-        self.root.lift()
+        self.root.attributes("-fullscreen", True)
         self.root.attributes("-topmost", True)
-
-        # X11 fullscreen hint (Raspberry Pi / Linux WMs)
-        try:
-            self.root.attributes("-fullscreen", True)
-        except Exception:
-            pass
+        self.root.lift()
 
         self.root.config(cursor="none")
         self.root.focus_force()
 
-        # Emergency exit bindings since window chrome is gone
-        self.root.bind("<Alt-F4>",    lambda e: self.root.destroy())
-        self.root.bind("<Control-q>", lambda e: self.root.destroy())
+        self.root.bind("<Alt-F4>",    lambda e: self._quit_sentinel())
+        self.root.bind("<Control-q>", lambda e: self._quit_sentinel())
 
         self._current_screen = None
         self._show_setup()
         self.root.mainloop()
 
+    def _quit_sentinel(self):
+        """Write sentinel then destroy so launch.sh doesn't auto-restart."""
+        try:
+            sentinel = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), ".kiosk_quit")
+            with open(sentinel, "w") as f:
+                f.write("quit")
+        except Exception:
+            pass
+        self.root.destroy()
+
     def _show_setup(self):
         if self._current_screen:
             self._current_screen.destroy()
         self.root.config(cursor="arrow")
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{sw}x{sh}+0+0")
+        self.root.attributes("-fullscreen", True)
         screen = SetupScreen(self.root, self._on_connected)
         screen.pack(expand=True, fill="both")
         self._current_screen = screen
